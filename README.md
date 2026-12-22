@@ -6,8 +6,6 @@ A redaction or pseudonymization job ran. Did sensitive values survive, and are t
 consistent? `redaction-audit` compares the original records with the output, independently of
 the tool that produced it. It does not redact anything.
 
-Status: pre-release.
-
 ## Install
 
     pip install redaction-audit
