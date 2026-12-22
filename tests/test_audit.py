@@ -274,7 +274,9 @@ def test_nested_and_escaped_paths() -> None:
     original = [{"user": {"e.mail[0]": "a@x.test"}}]
     report = run(original, original, identity_fields=["user.e\\.mail\\[0\\]"])
     assert {f.check for f in report.findings} == {"leak", "unchanged"}
-    assert run([{"user": None}], [{"user": "u"}], identity_fields=["user.email"]).passed
+    # A path running into a non-object is missing; here it is missing everywhere.
+    report = run([{"user": None}], [{"user": "u"}], identity_fields=["user.email"])
+    assert report.findings == (Finding("unknown_field", "user.email", 1, ()),)
 
 
 def test_short_values_need_a_whole_leaf() -> None:
@@ -282,7 +284,7 @@ def test_short_values_need_a_whole_leaf() -> None:
     clean = [{"a": "p1", "t": "Bob 77 True"}, {"a": "p2"}, {"a": "p3"}, {"a": "p4", "t": ""}]
     report = run(original, clean, identity_fields=["a"])
     assert report.passed
-    assert report.skipped_short_values == 3
+    assert report.short_values == 3
     dirty = [{"a": "p1", "t": "Bo"}, {"a": "p2", "7": 0}, {"a": "p3"}, {"a": "p4"}]
     assert run(original, dirty, identity_fields=["a"]).findings == (
         Finding("leak", "a", 2, (0, 1)),
@@ -294,8 +296,50 @@ def test_leak_sources_and_targets() -> None:
     redacted: Rows = [{"a": "u", "b": "v", "t": ("id=123456",), 9: None, None: "secret-one"}]
     report = run(original, redacted, identity_fields=[], masked_fields=["a", "b"])
     assert report.findings == (Finding("leak", "a", 1, (0,)), Finding("leak", "b", 1, (0,)))
-    # Documented limitation: numeric leaves of redacted records are not searched.
-    assert run(original, [{"a": "u", "b": "v", "n": 123456}], identity_fields=["a", "b"]).passed
+
+
+@pytest.mark.parametrize(
+    ("value", "leaf"),
+    [
+        (123456, 123456),
+        ("123456", 123456),
+        (3456, 9345678),
+        (12.5, 12.5),
+        ("12.5", 12.5),
+        (42, 42),
+    ],
+)
+def test_numeric_leaves_are_searched(value: Any, leaf: Any) -> None:
+    report = run([{"a": value}], [{"a": "u", "n": [leaf]}], identity_fields=["a"])
+    assert report.findings == (Finding("leak", "a", 1, (0,)),)
+
+
+def test_short_numbers_need_a_whole_leaf_and_bools_are_ignored() -> None:
+    assert run([{"a": 42}], [{"a": "u", "n": 1421}], identity_fields=["a"]).passed
+    assert run([{"a": "True"}], [{"a": "u", "flag": True}], identity_fields=["a"]).passed
+
+
+def test_unknown_field() -> None:
+    rows = emails("a@x.test")
+    report = run(rows, emails("u"), identity_fields=["email", "emial"], masked_fields=["x.y"])
+    assert report.findings == (
+        Finding("unknown_field", "emial", 1, ()),
+        Finding("unknown_field", "x.y", 1, ()),
+    )
+    assert not report.passed
+    # One empty input is enough for the check to apply; two empty inputs pass.
+    for original, redacted in ((rows, []), ([], rows)):
+        report = run(original, redacted, identity_fields=["nope"])
+        assert ("unknown_field", "nope") in found(report)
+    assert run([], [], identity_fields=["nope"]).passed
+    # Present anywhere, even as null or on one side only, is known.
+    for original, redacted in (([{"a": None}], [{}]), ([{}], [{"a": "u"}])):
+        assert ("unknown_field", "a") not in found(run(original, redacted, identity_fields=["a"]))
+
+
+def test_unknown_key() -> None:
+    report = run(emails("a@x.test"), emails("u"), key="nope")
+    assert ("unknown_field", "nope") in found(report)
 
 
 def test_overlapping_patterns() -> None:

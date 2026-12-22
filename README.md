@@ -68,6 +68,7 @@ non-object value counts as missing.
 | `unchanged` | replacement equals the non-null original, type included | field | aligned rows | original |
 | `field_presence` | field present on one side only | field | aligned rows | original |
 | `leak` | an original value of this field appears in a redacted record | field | redacted rows | redacted |
+| `unknown_field` | a declared field or `key` is in no record of either input, and the inputs are not both empty | field | always 1 | none (empty) |
 | `inconsistent` | one original has several replacements | field or group | distinct originals | original |
 | `collision` | several originals share one replacement | field or group | distinct replacements | original |
 
@@ -86,11 +87,12 @@ is an ordinary replacement, so two originals both replaced by null collide.
 
 Every scalar under a sensitive field in the original (including values nested in objects and
 arrays, not their keys) is converted with `str()`. `None` and booleans are ignored, and empty
-strings are never searched (one still counts in `skipped_short_values`). The redacted records are
-searched in all **string** values and all keys, at any depth:
+strings are never searched (one still counts in `short_values`). The redacted records are
+searched in all string values, all keys and all numbers (`int` and `float` as `str()`, not
+booleans), at any depth:
 
 - values of at least `min_leak_length` characters match as substrings;
-- shorter values match only a whole string or key.
+- shorter values match only a whole string, key or number.
 
 ## Report
 
@@ -102,7 +104,7 @@ searched in all **string** values and all keys, at any depth:
 | `aligned_rows` | row pairs compared field by field |
 | `findings` | tuple of `Finding(check, field, count, example_rows)`, sorted by `(check, field)` |
 | `passed` | true when there are no findings |
-| `skipped_short_values` | distinct sensitive strings shorter than `min_leak_length`, which were not searched as substrings |
+| `short_values` | distinct sensitive strings shorter than `min_leak_length`, matched only against whole strings, keys and numbers (the empty string is counted but never matched) |
 
 `to_dict()` also has `schema_version` (1) and `tool`. Row indices are 0-based; `example_rows`
 holds at most `max_examples` of them, smallest first. There are no ratios. The report and the
@@ -114,14 +116,14 @@ through unchanged.
 
 - It does not prove anonymity, compliance or complete PII detection.
 - Only declared fields are sources of sensitive values. It does not redact.
-- A misspelled field path that exists in neither input produces no finding. Check your paths.
-- Empty inputs pass. Check `aligned_rows` as well as `passed`.
-- Numbers in redacted records are not searched for leaks. A sensitive number copied as a number
-  into another field is not found; copied into a string or key it is.
+- `unknown_field` only catches paths found nowhere. A wrong path that exists in some record is
+  not detected.
+- Two empty inputs pass. Check `aligned_rows` as well as `passed`.
 - The leak search is exact and case-sensitive: re-encoded, reformatted, truncated or hashed
-  values are not found, nor are values split across several strings.
-- Short or common values, or values equal to a key name, can produce leak findings that are
-  coincidences.
+  values are not found, nor are values split across several strings. Numbers are compared as
+  their `str()` text, so an original string `"007"` does not match the number `7`.
+- Short or common values, digits inside unrelated numbers, or values equal to a key name can
+  produce leak findings that are coincidences.
 
 ## Alternatives
 

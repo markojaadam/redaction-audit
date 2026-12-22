@@ -139,12 +139,20 @@ def audit(
                 (row for others in bad for rows in others.values() for row in rows),
             )
 
-    leaks, skipped = _leaks(before, after, fields.sensitive, min_leak_length, max_leak_values)
+    leaks, short = _leaks(before, after, fields.sensitive, min_leak_length, max_leak_values)
     for field, leaked_rows in leaks.items():
         report("leak", field, len(leaked_rows), leaked_rows)
 
+    if before or after:
+        declared = dict(fields.sensitive)
+        if fields.key is not None:
+            declared[fields.key] = fields.key_path
+        for field, path in declared.items():
+            if all(resolve(r, path) is MISSING for records in (before, after) for r in records):
+                report("unknown_field", field, 1, ())
+
     findings.sort(key=lambda f: (f.check, f.field or ""))
-    return RedactionReport(len(before), len(after), len(pairs), tuple(findings), skipped)
+    return RedactionReport(len(before), len(after), len(pairs), tuple(findings), short)
 
 
 def _check_fields(

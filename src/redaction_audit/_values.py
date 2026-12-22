@@ -117,13 +117,15 @@ def sensitive_strings(value: object) -> Iterator[str]:
 
 
 def searchable_strings(record: Mapping[Any, Any]) -> Iterator[str]:
-    """Yield every string value and every key in ``record``."""
+    """Yield every string and key in ``record``, and every number (not bool) as ``str()``."""
     seen: set[int] = set()
     stack: list[Any] = [record]
     while stack:
         item = stack.pop()
         if isinstance(item, str):
             yield item
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            yield _text(item)
         elif isinstance(item, _CONTAINERS) and id(item) not in seen:
             seen.add(id(item))
             if isinstance(item, Mapping):

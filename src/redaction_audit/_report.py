@@ -27,7 +27,7 @@ class RedactionReport:
     redacted_rows: int
     aligned_rows: int
     findings: tuple[Finding, ...]
-    skipped_short_values: int
+    short_values: int
 
     @property
     def passed(self) -> bool:
@@ -43,7 +43,7 @@ class RedactionReport:
             "original_rows": self.original_rows,
             "redacted_rows": self.redacted_rows,
             "aligned_rows": self.aligned_rows,
-            "skipped_short_values": self.skipped_short_values,
+            "short_values": self.short_values,
             "findings": [
                 {
                     "check": f.check,
