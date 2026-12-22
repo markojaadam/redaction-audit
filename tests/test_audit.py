@@ -1,7 +1,13 @@
 import json
 import re
+from collections import deque
+from collections.abc import Iterator, Mapping
+from datetime import date
+from decimal import Decimal
+from enum import Enum
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -373,3 +379,74 @@ def test_readme_quickstart() -> None:
     match = re.search(r"```python\n(.*?)```", readme, re.DOTALL)
     assert match
     exec(compile(match.group(1), "README.md", "exec"), {})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        UUID("12345678-1234-5678-1234-567812345678"),
+        date(1990, 5, 17),
+        Decimal("12345.67"),
+    ],
+)
+def test_leaked_objects_are_found(value: Any) -> None:
+    for leaf in (value, str(value)):
+        for note in ([leaf], {leaf: 1}):
+            report = run([{"a": value}], [{"a": "u", "n": note}], identity_fields=["a"])
+            assert report.findings == (Finding("leak", "a", 1, (0,)),)
+
+
+@pytest.mark.parametrize("leaf", [b"alice@x.test", deque(["alice@x.test"])])
+def test_leaks_inside_other_types_are_found(leaf: Any) -> None:
+    report = run(emails("alice@x.test"), [{"email": "u", "n": leaf}])
+    assert report.findings == (Finding("leak", "email", 1, (0,)),)
+
+
+class Text(str, Enum):  # noqa: UP042 - str() differs from the value
+    MAIL = "alice@x.test"
+
+
+class Number(int, Enum):
+    ID = 987654
+
+
+@pytest.mark.parametrize("member", [Text.MAIL, Number.ID])
+def test_enum_subclasses_use_their_value(member: Any) -> None:
+    raw = "alice@x.test" if isinstance(member, str) else 987654
+    for old, leaf in ((member, raw), (raw, member)):
+        report = run([{"a": old}], [{"a": "u", "n": leaf}], identity_fields=["a"])
+        assert report.findings == (Finding("leak", "a", 1, (0,)),)
+
+
+def test_opaque_objects_are_not_searched() -> None:
+    report = run([{"a": "object"}], [{"a": "u", "n": object()}], identity_fields=["a"])
+    assert report.passed
+
+
+class Lazy(Mapping[str, Any]):
+    """Builds new nested objects on every access."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    def __getitem__(self, key: str) -> Any:
+        value = self.data[key]
+        if isinstance(value, dict):
+            return Lazy(value)
+        return [list(v) for v in value] if isinstance(value, list) else value
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.data)
+
+    def __len__(self) -> int:
+        return len(self.data)
+
+
+def test_lazy_mappings_are_searched_completely() -> None:
+    for size in range(1, 30):
+        for position in range(size):
+            data: dict[str, Any] = {
+                f"k{i}": {"q": [["secret-1" if i == position else "clean"]]} for i in range(size)
+            }
+            report = run([{"a": "secret-1"}], [Lazy({"a": "u", **data})], identity_fields=["a"])
+            assert not report.passed, (size, position)

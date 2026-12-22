@@ -52,20 +52,21 @@ def canonical(value: object) -> Hashable:
     Containers become a flat prefix encoding, so comparing or hashing the result never recurses.
     """
     out: list[Hashable] = []
-    open_ids: set[int] = set()
+    # Holding the objects keeps a lazy mapping's temporary children from reusing an open id.
+    open_ids: dict[int, Any] = {}
     # (True, id) marks the end of a container; (False, value) is a value still to encode.
     stack: list[tuple[bool, Any]] = [(False, value)]
     while stack:
         closing, item = stack.pop()
         if closing:
-            open_ids.discard(item)
+            del open_ids[item]
             continue
         if not isinstance(item, (Mapping, list, tuple)):
             out.append(_scalar_token(item))
             continue
         if id(item) in open_ids:
             raise ValueError("a record value contains a reference cycle")
-        open_ids.add(id(item))
+        open_ids[id(item)] = item
         stack.append((True, id(item)))
         if isinstance(item, Mapping):
             keys = sorted(item, key=lambda k: (type(k).__qualname__, repr(k)))
@@ -102,7 +103,7 @@ def _scalar_token(value: Any) -> Hashable:
 
 def sensitive_strings(value: object) -> Iterator[str]:
     """Yield ``str()`` of every scalar in ``value`` except ``None`` and ``bool``."""
-    seen: set[int] = set()
+    seen: dict[int, Any] = {}  # holds the objects so that their ids stay unique
     stack: list[Any] = [value]
     while stack:
         item = stack.pop()
@@ -110,30 +111,35 @@ def sensitive_strings(value: object) -> Iterator[str]:
             continue
         if isinstance(item, _CONTAINERS):
             if id(item) not in seen:
-                seen.add(id(item))
+                seen[id(item)] = item
                 stack.extend(item.values() if isinstance(item, Mapping) else item)
             continue
         yield _text(item)
 
 
 def searchable_strings(record: Mapping[Any, Any]) -> Iterator[str]:
-    """Yield every string and key in ``record``, and every number (not bool) as ``str()``."""
-    seen: set[int] = set()
+    """Yield the text of every key and scalar in ``record`` except ``None`` and ``bool``.
+
+    Scalars of any type are converted, as the original values are: a sensitive UUID, date or
+    ``Decimal`` left in the output must be found. Objects without their own text form are
+    skipped, because the default one is only a type name and a memory address.
+    """
+    seen: dict[int, Any] = {}  # holds the objects so that their ids stay unique
     stack: list[Any] = [record]
     while stack:
         item = stack.pop()
-        if isinstance(item, str):
-            yield item
-        elif isinstance(item, (int, float)) and not isinstance(item, bool):
-            yield _text(item)
-        elif isinstance(item, _CONTAINERS) and id(item) not in seen:
-            seen.add(id(item))
+        if item is None or isinstance(item, bool):
+            continue
+        if not isinstance(item, _CONTAINERS):
+            kind = type(item)
+            text_forms = (cast(object, kind.__str__), cast(object, kind.__repr__))
+            if text_forms != (object.__str__, object.__repr__):
+                yield _text(item)
+        elif id(item) not in seen:
+            seen[id(item)] = item
             if isinstance(item, Mapping):
                 for key, child in item.items():
-                    if key is not None and not isinstance(key, (bool, tuple, frozenset)):
-                        yield _text(key)
-                    else:
-                        stack.append(key)
+                    stack.append(key)
                     stack.append(child)
             else:
                 stack.extend(item)
@@ -141,6 +147,14 @@ def searchable_strings(record: Mapping[Any, Any]) -> Iterator[str]:
 
 def _text(value: object) -> str:
     try:
+        # For subclasses such as str or int enums, use the underlying value, which is what a
+        # serializer writes, not an overridden ``__str__`` like ``Color.RED``.
+        if isinstance(value, str):
+            return str.__str__(value)
+        if isinstance(value, int):
+            return int.__repr__(value)
+        if isinstance(value, float):
+            return float.__repr__(value)
         return str(value)
     except Exception:
         # The original message could quote the value, so it is dropped.

@@ -86,11 +86,14 @@ is an ordinary replacement, so two originals both replaced by null collide.
 Every scalar under a sensitive field in the original (including values nested in objects and
 arrays, not their keys) is converted with `str()`. `None` and booleans are ignored, and empty
 strings are never searched (one still counts in `short_values`). The redacted records are
-searched in all string values, all keys and all numbers (`int` and `float` as `str()`, not
-booleans), at any depth:
+searched in all keys and values at any depth, converted the same way, so numbers, UUIDs, dates
+and `Decimal` values are searched too. Objects that define neither `__str__` nor `__repr__` are
+not searched. Subclasses of `str`, `int` and `float` (such as string enums) use the underlying
+value. Mappings, lists, tuples and sets are traversed; any other object, including other
+container types, is one value whose text is its `str()`.
 
 - values of at least `min_leak_length` characters match as substrings;
-- shorter values match only a whole string, key or number.
+- shorter values match only the whole text of a key or value.
 
 ## Report
 
@@ -102,7 +105,7 @@ booleans), at any depth:
 | `aligned_rows` | row pairs compared field by field |
 | `findings` | tuple of `Finding(check, field, count, example_rows)`, sorted by `(check, field)` |
 | `passed` | true when there are no findings |
-| `short_values` | distinct sensitive strings shorter than `min_leak_length`, matched only against whole strings, keys and numbers (the empty string is counted but never matched) |
+| `short_values` | distinct sensitive strings shorter than `min_leak_length`, matched only against the whole text of a key or value (the empty string is counted but never matched) |
 
 `to_dict()` also has `schema_version` (1) and `tool`. Row indices are 0-based; `example_rows`
 holds at most `max_examples` of them, smallest first. There are no ratios. The report and the
@@ -118,7 +121,8 @@ through unchanged.
   not detected.
 - Two empty inputs pass. Check `aligned_rows` as well as `passed`.
 - The leak search is exact and case-sensitive: re-encoded, reformatted, truncated or hashed
-  values are not found, nor are values split across several strings. Numbers are compared as
+  values are not found, nor are values split across several strings. An original `bytes`
+  value is compared as `b'...'`, so it does not match the decoded text. Numbers are compared as
   their `str()` text, so an original string `"007"` does not match the number `7`.
 - Short or common values, digits inside unrelated numbers, or values equal to a key name can
   produce leak findings that are coincidences.
