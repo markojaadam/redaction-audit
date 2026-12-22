@@ -86,7 +86,8 @@ is an ordinary replacement, so two originals both replaced by null collide.
 
 Every scalar under a sensitive field in the original (including values nested in objects and
 arrays, not their keys) is converted with `str()`. `None` and booleans are ignored, and empty
-strings are never searched (one still counts in `skipped_short_values`).
+strings are never searched (one still counts in `skipped_short_values`). The redacted records are
+searched in all **string** values and all keys, at any depth:
 
 - values of at least `min_leak_length` characters match as substrings;
 - shorter values match only a whole string or key.
